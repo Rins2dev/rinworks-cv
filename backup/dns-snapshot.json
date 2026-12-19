@@ -1,0 +1,14 @@
+{
+  "domain": "rinworks.cv",
+  "registrar": "ola.cv",
+  "nameservers": ["ns1.hola.cv", "ns2.hola.cv"],
+  "github_repo": "Rins2dev/rinworks-cv",
+  "records": [
+    { "type": "A", "name": "@", "content": "185.199.108.153" },
+    { "type": "A", "name": "@", "content": "185.199.109.153" },
+    { "type": "A", "name": "@", "content": "185.199.110.153" },
+    { "type": "A", "name": "@", "content": "185.199.111.153" },
+    { "type": "CNAME", "name": "www", "content": "rins2dev.github.io" }
+  ],
+  "https_enforced": true
+}

@@ -1,0 +1,74 @@
+name: Site Mode Control (Maintenance / Backup / Restore)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Chọn chế độ cho rinworks.cv'
+        required: true
+        type: choice
+        default: maintenance
+        options:
+          - maintenance
+          - restore
+          - coming_soon
+          - backup_branch
+
+permissions:
+  contents: write
+
+jobs:
+  switch-mode:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "rinworks-ops"
+          git config user.email "50613391+Rins2dev@users.noreply.github.com"
+
+      - name: Apply selected mode (${{ inputs.mode }})
+        run: |
+          MODE="${{ inputs.mode }}"
+          mkdir -p backup
+
+          # Always guarantee custom domain CNAME remains intact
+          echo "rinworks.cv" > CNAME
+
+          if [ "$MODE" = "maintenance" ]; then
+            if [ -f index.html ] && ! grep -q 'data-site-mode="maintenance"' index.html; then
+              cp index.html backup/last-live-index.html
+            fi
+            cp maintenance.html index.html
+            printf '{\n  "site": "rinworks.cv",\n  "status": "maintenance",\n  "https": true\n}\n' > health.json
+            MSG="ops: switch rinworks.cv to maintenance mode"
+          elif [ "$MODE" = "restore" ]; then
+            if [ -f backup/last-live-index.html ]; then
+              cp backup/last-live-index.html index.html
+            else
+              cp backup/coming-soon.html index.html
+            fi
+            printf '{\n  "site": "rinworks.cv",\n  "status": "live",\n  "https": true\n}\n' > health.json
+            MSG="ops: restore rinworks.cv from backup"
+          elif [ "$MODE" = "coming_soon" ]; then
+            cp backup/coming-soon.html index.html
+            printf '{\n  "site": "rinworks.cv",\n  "status": "coming_soon",\n  "https": true\n}\n' > health.json
+            MSG="ops: restore rinworks.cv coming soon page"
+          elif [ "$MODE" = "backup_branch" ]; then
+            git branch -f backup/stable HEAD
+            git push -f origin backup/stable
+            echo "Updated backup/stable branch."
+            exit 0
+          fi
+
+          git add CNAME index.html health.json backup/
+          if git diff --cached --quiet; then
+            echo "No changes to commit for mode=$MODE"
+          else
+            git commit -m "$MSG"
+            git push origin HEAD:main
+          fi
