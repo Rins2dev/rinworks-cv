@@ -16,10 +16,18 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages'
+  cancel-in-progress: false
 
 jobs:
   switch-mode:
     runs-on: ubuntu-latest
+    outputs:
+      should_deploy: ${{ steps.apply.outputs.should_deploy }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,11 +40,10 @@ jobs:
           git config user.email "50613391+Rins2dev@users.noreply.github.com"
 
       - name: Apply selected mode (${{ inputs.mode }})
+        id: apply
         run: |
           MODE="${{ inputs.mode }}"
           mkdir -p backup
-
-          # Always guarantee custom domain CNAME remains intact
           echo "rinworks.cv" > CNAME
 
           if [ "$MODE" = "maintenance" ]; then
@@ -46,29 +53,54 @@ jobs:
             cp maintenance.html index.html
             printf '{\n  "site": "rinworks.cv",\n  "status": "maintenance",\n  "https": true\n}\n' > health.json
             MSG="ops: switch rinworks.cv to maintenance mode"
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           elif [ "$MODE" = "restore" ]; then
             if [ -f backup/last-live-index.html ]; then
               cp backup/last-live-index.html index.html
             else
               cp backup/coming-soon.html index.html
             fi
-            printf '{\n  "site": "rinworks.cv",\n  "status": "live",\n  "https": true\n}\n' > health.json
+            printf '{\n  "site": "rinworks.cv",\n  "status": "coming_soon",\n  "https": true\n}\n' > health.json
             MSG="ops: restore rinworks.cv from backup"
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           elif [ "$MODE" = "coming_soon" ]; then
             cp backup/coming-soon.html index.html
             printf '{\n  "site": "rinworks.cv",\n  "status": "coming_soon",\n  "https": true\n}\n' > health.json
             MSG="ops: restore rinworks.cv coming soon page"
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           elif [ "$MODE" = "backup_branch" ]; then
             git branch -f backup/stable HEAD
             git push -f origin backup/stable
-            echo "Updated backup/stable branch."
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           git add CNAME index.html health.json backup/
-          if git diff --cached --quiet; then
-            echo "No changes to commit for mode=$MODE"
-          else
+          if ! git diff --cached --quiet; then
             git commit -m "$MSG"
             git push origin HEAD:main
           fi
+
+      - name: Prepare static artifact
+        if: steps.apply.outputs.should_deploy == 'true'
+        run: |
+          mkdir -p _site
+          cp -f index.html 404.html maintenance.html health.json CNAME _site/
+
+      - name: Upload Pages artifact
+        if: steps.apply.outputs.should_deploy == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '_site'
+
+  deploy:
+    needs: switch-mode
+    if: needs.switch-mode.outputs.should_deploy == 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
